@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 2.0.1 — 2026-12-04
+
+### Added
+
+- **Analysis > Optimize with PMEFF** runs the PMEFF optimization on the loaded
+  3D structure. It works when the host's Optimize 3D button is disabled, such
+  as for a structure that failed RDKit sanitization. The result is redrawn and
+  can be undone.
+
 ## 1.5.0 — 2026-10-12
 
 ### Scope
