@@ -9,6 +9,9 @@ registers:
 
 * an **Optimize 3D** method ("PMEFF") that relaxes the current 3D
   geometry with a dependency-free FIRE + L-BFGS optimizer,
+* an **Analysis** tool ("Optimize with PMEFF") that runs the same
+  optimization even when the host's Optimize 3D button is disabled (e.g. a
+  loaded structure that failed RDKit sanitization),
 * an **Analysis** tool ("PMEFF Single-Point Energy") that reports the current
   force-field energy (with per-term decomposition) without modifying the
   molecule,
@@ -27,7 +30,7 @@ import tempfile
 from pathlib import Path
 
 PLUGIN_NAME = "PMEFF Plugin"
-PLUGIN_VERSION = "2.0.0"
+PLUGIN_VERSION = "2.0.1"
 # Must equal the GitHub username (the moleditpy registry enforces this).
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
@@ -150,6 +153,9 @@ def initialize(context):
     context.register_optimization_method(
         _OPT_METHOD_NAME, lambda mol: _optimize(mol, context)
     )
+    # The host disables its Optimize 3D button for structures that failed
+    # sanitization; this entry optimizes the loaded 3D geometry regardless.
+    context.add_analysis_tool("Optimize with PMEFF", lambda: _optimize_current(context))
     context.add_analysis_tool(
         "PMEFF Single-Point Energy", lambda: _show_energy(context)
     )
@@ -244,15 +250,26 @@ def _apply_geometry_overrides(context, overrides: dict) -> None:
 def _apply_and_optimize_geometry(context, overrides: dict) -> None:
     """Store the overrides and immediately re-optimize the current molecule."""
     _store_geometry_overrides(overrides)
+    _optimize_current(context)
+
+
+def _optimize_current(context) -> bool:
+    """Optimize the host's current molecule in place, outside Optimize 3D.
+
+    Mirrors the host's post-optimization steps: redraw the 3D view and record
+    an undo checkpoint so the relaxation can be undone.
+    """
     mol = getattr(context, "current_molecule", None)
     if mol is None:
         _status(context, "PMEFF: no molecule loaded to optimize.", 3000)
-        return
-    if _optimize(mol, context):
-        # Redraw the 3D view so the relaxed geometry is visible immediately.
-        refresh = getattr(context, "refresh_3d_view", None)
-        if callable(refresh):
-            refresh()
+        return False
+    if not _optimize(mol, context):
+        return False
+    for name in ("refresh_3d_view", "push_undo_checkpoint"):
+        hook = getattr(context, name, None)
+        if callable(hook):
+            hook()
+    return True
 
 
 def _open_geometry_override_window(context) -> None:

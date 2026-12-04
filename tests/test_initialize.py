@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from unittest.mock import MagicMock
 
+import pytest
+
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
@@ -37,6 +39,7 @@ def test_initialize_registers_method_and_tools():
     name = ctx.register_optimization_method.call_args[0][0]
     assert name == f"PMEFF (v{plugin.PLUGIN_VERSION})"
     assert set(_analysis_tools(ctx)) == {
+        "Optimize with PMEFF",
         "PMEFF Single-Point Energy",
         "PMEFF Minimum Check (Vibrational)",
     }
@@ -271,3 +274,37 @@ def test_result_dialog_shown_only_by_minimum_check(monkeypatch):
     assert "not quantitatively accurate" in note
     assert "not physical wavenumbers" in note
     assert "IR or Raman spectrum" in note
+
+
+def test_analysis_optimize_relaxes_unsanitized_molecule():
+    """The Analysis entry works on a structure that fails RDKit sanitization."""
+    mol = _embed("CC")
+    rw = Chem.RWMol(mol)
+    extra = rw.AddAtom(Chem.Atom(1))
+    rw.AddBond(0, extra, Chem.BondType.SINGLE)  # pentavalent carbon
+    bad = rw.GetMol()
+    conf = bad.GetConformer()
+    conf.SetAtomPosition(extra, (0.3, 0.3, 0.3))  # clash: must move
+    with pytest.raises(Chem.rdchem.MolSanitizeException):
+        Chem.SanitizeMol(Chem.Mol(bad))
+    before = bad.GetConformer().GetPositions().copy()
+
+    ctx = make_context()
+    ctx.current_molecule = bad
+    plugin.initialize(ctx)
+    _analysis_tools(ctx)["Optimize with PMEFF"]()
+
+    after = bad.GetConformer().GetPositions()
+    assert abs(after - before).max() > 1e-3
+    ctx.refresh_3d_view.assert_called_once()
+    ctx.push_undo_checkpoint.assert_called_once()
+
+
+def test_analysis_optimize_without_molecule():
+    ctx = make_context()
+    ctx.current_molecule = None
+    plugin.initialize(ctx)
+    _analysis_tools(ctx)["Optimize with PMEFF"]()
+    msg = ctx.show_status_message.call_args[0][0]
+    assert "no molecule" in msg.lower()
+    ctx.push_undo_checkpoint.assert_not_called()
