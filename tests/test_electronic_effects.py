@@ -42,6 +42,32 @@ def test_electronegativity_trends():
     assert ff.electronegativity(9) > 2 * ff.electronegativity(11)
 
 
+def test_hydrogen_is_less_electronegative_than_carbon():
+    # The formula with the 0.32 A radius gave 4.25, above C and N.
+    assert ff.pauling_electronegativity(1) == pytest.approx(2.20)
+    assert ff.electronegativity(6) > ff.electronegativity(1)
+    assert ff.electronegativity(1) > ff.electronegativity(3)
+
+
+@pytest.mark.parametrize(
+    "z, length, neighbors",
+    [(7, 1.01, 3), (6, 1.09, 4), (8, 0.96, 2)],
+    ids=["ammonia", "methane", "water"],
+)
+def test_hydrogen_is_positive_in_hydrides(z, length, neighbors):
+    corners = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]]) / 3**0.5
+    coords = np.vstack([np.zeros((1, 3)), length * corners[:neighbors]])
+    q = ff.qeq_charges([z] + [1] * neighbors, coords)
+    assert q[0] < 0.0
+    assert (q[1:] > 0.0).all()
+
+
+@pytest.mark.parametrize("z, length", [(3, 1.65), (8, 0.95), (9, 0.96), (11, 1.87)])
+def test_bonds_to_hydrogen_are_not_contracted(z, length):
+    assert ff.polar_bond_contraction(1, z) == ff.polar_bond_contraction(z, 1) == 0.0
+    assert ff.bond_rest_length(z, 1) == pytest.approx(length, abs=0.011)
+
+
 def test_hardness_small_atoms_are_harder():
     assert ff.hardness(1) > ff.hardness(6) > ff.hardness(53)
 

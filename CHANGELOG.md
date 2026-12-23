@@ -6,6 +6,12 @@ are those of the GitHub releases.
 Bugs that produced wrong results without a visible error are marked
 **Wrong results**, with the versions affected and what to redo.
 
+## 2.1.0 — 2026-12-24
+
+- **Wrong results**, hydrogen was more electronegative than carbon and nitrogen (4.25 on the Allred-Rochow scale; the published value, now used, is 2.20). With Electronic effects on (the default), the hydrogens of N–H and C–H carried a negative charge and N–H···O contacts were pushed apart. They are positive now, and hydrogen bonds come out 0.02–0.03 Å shorter and more alike from different starting positions (formamide dimer N···O 3.14 instead of 3.17 Å, reference 2.87 Å). Affected versions: 2.0.3 and earlier. Repeat optimizations in which hydrogen bonds matter.
+- **Wrong results**, bonds between a metal and hydrogen were too short, because the correction for polar bonds was applied to them: Li–H 1.45 instead of 1.65 Å (measured 1.60), Na–H 1.67 instead of 1.87 Å (measured 1.89). Bonds to hydrogen are no longer shortened. Affected versions: 2.0.3 and earlier. Re-optimize metal hydrides.
+- O–H, N–H and C–H lengths and the angles at O and N are unchanged. Eight aqua and ammine complexes, each optimized from 48 distorted starting structures, keep their geometry as before.
+
 ## 2.0.3 — 2026-12-23
 
 - **Wrong results**, two-coordinate metals were bent when no Linear override was set. Phosphine–Au–Cl and [Ag(NH₃)₂]⁺ ended at 90°, [AuCl₂]⁻, [CuCl₂]⁻ and [Au(CN)₂]⁻ at about 110°. Two-coordinate d-block metals are now linear, except in small rings and with side-on ligands. Affected versions: 2.0.2 and earlier. Re-optimize such complexes before using them as DFT input.

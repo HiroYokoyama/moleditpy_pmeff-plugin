@@ -304,6 +304,10 @@ _BOND_ORDER_ANCHORS = ((1.0, 1.00), (2.0, 0.89), (3.0, 0.78))
 # is capped so that even very ionic pairs (alkali halides) contract by a
 # bounded amount rather than collapsing: Na-F lands at 1.99 A (gas 1.93),
 # not the unphysical value an uncapped quadratic would give.
+# Published Allred-Rochow electronegativity of hydrogen. The formula gives 4.25
+# with the 0.32 A radius, above C and N, so N-H and C-H had the wrong polarity.
+_CHI_HYDROGEN = 2.20
+
 _POLAR_CONTRACTION_CHI0 = 2.0  # AR-chi difference below which no contraction
 _POLAR_CONTRACTION_COEF = 0.157  # A per (delta-chi - chi0)^2; tuned to Si-O
 _POLAR_CONTRACTION_CAP = 0.20  # max contraction (Angstrom)
@@ -772,8 +776,11 @@ def polar_bond_contraction(z_i: int, z_j: int) -> float:
     A capped, quadratic-above-threshold function of the Allred-Rochow
     electronegativity difference (see :data:`_POLAR_CONTRACTION_COEF`). Zero
     for nonpolar and mildly polar bonds; grows for strongly polar bonds; never
-    exceeds :data:`_POLAR_CONTRACTION_CAP`.
+    exceeds :data:`_POLAR_CONTRACTION_CAP`. Zero for bonds to hydrogen, whose
+    plain radius sums already fit (O-H 0.95, F-H 0.96, Li-H 1.65 A).
     """
+    if 1 in (z_i, z_j):
+        return 0.0
     delta = abs(pauling_electronegativity(z_i) - pauling_electronegativity(z_j))
     excess = delta - _POLAR_CONTRACTION_CHI0
     if excess <= 0.0:
@@ -828,8 +835,11 @@ def pauling_electronegativity(atomic_number: int) -> float:
     chi_AR = 0.359 * Zeff / r^2 + 0.744, from the Slater effective charge and
     the Pyykko covalent radius — derived, like every PMEFF parameter, from the
     atomic number alone. Used both for the QEq charge solve (after conversion
-    to an energy scale) and for the polar-bond length contraction.
+    to an energy scale) and for the polar-bond length contraction. Hydrogen is
+    the exception (:data:`_CHI_HYDROGEN`).
     """
+    if atomic_number == 1:
+        return _CHI_HYDROGEN
     r = covalent_radius(atomic_number)
     return 0.359 * slater_zeff(atomic_number) / (r * r) + 0.744
 
