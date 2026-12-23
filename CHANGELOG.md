@@ -6,6 +6,16 @@ are those of the GitHub releases.
 Bugs that produced wrong results without a visible error are marked
 **Wrong results**, with the versions affected and what to redo.
 
+## 2.0.3 — 2026-12-23
+
+- **Wrong results**, two-coordinate metals were bent when no Linear override was set. Phosphine–Au–Cl and [Ag(NH₃)₂]⁺ ended at 90°, [AuCl₂]⁻, [CuCl₂]⁻ and [Au(CN)₂]⁻ at about 110°. Two-coordinate d-block metals are now linear, except in small rings and with side-on ligands. Affected versions: 2.0.2 and earlier. Re-optimize such complexes before using them as DFT input.
+- **Wrong results**, a geometry override stayed on the old atom number when the structure was edited, so it could move to another atom, flatten a carbon and leave the metal without its geometry. The wrong table was also saved in the project. An override now follows its atom, and is removed with a message when the atom is gone or its element or number of neighbors changed. Affected versions: 2.0.2 and earlier. Check structures and projects that were edited after an override was set.
+- **Wrong results**, hydrogen bonds that formed during an optimization were ignored, and a second run moved the structure again (by up to 1.9 Å for two molecules placed apart). The contacts are now updated during the run. Single molecules whose contacts are there from the start are unchanged. Affected versions: 2.0.2 and earlier. Repeat optimizations of complexes and flexible molecules in which a hydrogen bond formed.
+- An optimization that did not converge says so in the status bar after the host's "Process completed" message.
+- Analysis > Optimize with PMEFF asks first when the molecule has no bond orders and hybridization, as after loading an XYZ file without chemistry checks. PMEFF treats all bonds as single there, which makes C≡O and aromatic bonds too long.
+- The open override window follows the current document. Clicking an atom in 3D selects its row again after the window was closed and reopened.
+- The last-used optimization settings are read back from the project.
+
 ## 2.0.2 — 2026-12-23
 
 - **Wrong results**, hypervalent and linear main-group centers were driven away from their real shape because every ligand pair got a 90° target, and the run still reported "converged". I₃⁻, XeF₂ and ICl₂⁻ were bent from 180° to 90°, SF₄ and XeF₄ went towards a tetrahedron and ClF₃ towards a pyramid, and PF₆⁻, SF₆, PF₅ and IF₅ were not kept in their shape. The same applied to aryl-λ³- and λ⁵-iodanes, R₃SbX₂, R₂SeX₂ and similar compounds, and to six-coordinate Al, Ga, In, Sn, Mg and Ca. These centers now get their VSEPR geometry. Affected versions: 2.0.1 and earlier. Re-optimize affected structures, including salts with PF₆⁻ or SbF₆⁻, before using them as DFT input.

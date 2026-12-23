@@ -210,8 +210,7 @@ def test_other_centers_keep_their_targets():
     assert _targets([17, 46, 46], "SP3D", [X, Y]) == {90}
     assert _targets([17, 13, 13], "SP3D", [X, Y]) == {90}
     assert _targets([16, 26, 26, 26], "SP3D", [X, Y, Z]) == {90}
-    # A two-coordinate metal and a cage boron are not hypervalent.
-    assert _targets([79, 15, 17], "SP3D2", [Z, -Z]) == {90}
+    # A cage boron is not hypervalent.
     assert _targets([5, 6, 6, 6, 6, 1], "SP3D", TRIGONAL_BIPYRAMID) == {90}
     # Ligands bonded to each other: cluster or side-on pi ligand.
     cluster = _targets([50, 6, 6, 6, 6, 6], "SP3D", TRIGONAL_BIPYRAMID, [(1, 2)])

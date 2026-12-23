@@ -386,11 +386,24 @@ def test_set_overrides_reseeds_working_copy(god_mod):
 def test_maybe_reload_reloads_on_atom_count_change(god_mod):
     ctx = FakeContext(mol=make_mol(NUMS, BONDS, COORDS))
     win = god_mod._OverrideWindow(ctx, {}, on_apply=None)
-    assert win._last_natoms == len(NUMS)
+    assert len(win._last_atoms) == len(NUMS)
     bigger = make_mol(NUMS + [6], BONDS, COORDS + [[20, 20, 20]])
     ctx.current_molecule = bigger
     win._maybe_reload()
-    assert win._last_natoms == len(NUMS) + 1
+    assert len(win._last_atoms) == len(NUMS) + 1
+
+
+def test_maybe_reload_follows_an_edit_that_keeps_the_atom_count(god_mod):
+    """The rows are atom indices; the overrides are asked for again."""
+    ctx = FakeContext(mol=make_mol(NUMS, BONDS, COORDS))
+    win = god_mod._OverrideWindow(
+        ctx, {0: "tetrahedral"}, on_apply=None, get_overrides=lambda: {5: "linear"}
+    )
+    moved = [(5, i) for i in range(1, 5)]
+    ctx.current_molecule = make_mol([6, 9, 9, 9, 9, 26], moved, COORDS)
+    win._maybe_reload()
+    assert win._row_atom == [5]
+    assert win._overrides == win._committed == {5: "linear"}
 
 
 def test_maybe_reload_noop_when_unchanged(god_mod):
@@ -416,6 +429,18 @@ def test_enable_plotter_picking_noop_without_plotter(god_mod):
     ctx = FakeContext(mol=make_mol(NUMS, BONDS, COORDS), plotter=None)
     win = god_mod._OverrideWindow(ctx, {}, on_apply=None)
     assert win._click_filter is None
+
+
+def test_showing_the_window_again_enables_picking_again(god_mod):
+    interactor = FakeInteractor()
+    ctx = FakeContext(mol=make_mol(NUMS, BONDS, COORDS), plotter=FakePlotter(interactor))
+    win = god_mod._OverrideWindow(ctx, {}, on_apply=None)
+    win.show()
+    assert len(interactor.filters) == 1
+    win.close()
+    assert interactor.filters == []
+    win.show()
+    assert interactor.filters == [win._click_filter]
 
 
 def test_enable_plotter_picking_swallows_exception(god_mod):

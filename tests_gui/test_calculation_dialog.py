@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QThread, QTimer
-from PySide6.QtWidgets import QApplication, QPushButton, QTableWidget
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton, QTableWidget
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
@@ -159,3 +159,59 @@ def test_unconverged_geometry_is_applied_silently(qapp, monkeypatch):
         (m for m in status_messages if "stopped" in m.lower()), None
     )
     assert stopped_msg is not None, "status bar must report 'stopped' for unconverged"
+
+
+def test_unconverged_message_outlives_the_host_message(qapp, monkeypatch):
+    mol = Chem.AddHs(Chem.MolFromSmiles("CCO"))
+    AllChem.EmbedMolecule(mol, randomSeed=42)
+    messages = []
+    ctx = SimpleNamespace(
+        get_main_window=lambda: None,
+        show_status_message=lambda msg, *_a: messages.append(msg),
+    )
+    monkeypatch.setattr(plugin, "_iteration_budget", lambda: 1)
+    assert plugin._optimize(mol, ctx) is True
+    messages.append("Process completed (PMEFF).")  # the host, in the same call
+    qapp.processEvents()
+    assert "NOT converged" in messages[-1]
+
+
+@pytest.mark.parametrize("answer, runs", [("Yes", True), ("No", False)])
+def test_molecule_without_chemistry_is_optimized_only_on_request(
+    qapp, monkeypatch, answer, runs
+):
+    """The host loads such an XYZ file with single bonds and no hybridization."""
+    rw = Chem.RWMol()
+    for symbol in ("C", "O"):
+        rw.AddAtom(Chem.Atom(symbol))
+    rw.AddBond(0, 1, Chem.BondType.SINGLE)
+    mol = rw.GetMol()
+    conf = Chem.Conformer(2)
+    conf.SetAtomPosition(1, (1.13, 0.0, 0.0))
+    mol.AddConformer(conf)
+    asked = []
+    button = getattr(QMessageBox.StandardButton, answer)
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *args: (asked.append(args[2]), button)[1]
+    )
+    ctx = SimpleNamespace(
+        current_molecule=mol,
+        get_main_window=lambda: None,
+        show_status_message=lambda *_a: None,
+    )
+    assert plugin._optimize_current(ctx) is runs
+    assert len(asked) == 1
+    moved = abs(mol.GetConformer().GetAtomPosition(1).x - 1.13) > 1e-3
+    assert moved is runs
+
+
+def test_normal_molecule_is_optimized_without_a_question(qapp, monkeypatch):
+    mol = Chem.AddHs(Chem.MolFromSmiles("CCO"))
+    AllChem.EmbedMolecule(mol, randomSeed=42)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a: pytest.fail("asked"))
+    ctx = SimpleNamespace(
+        current_molecule=mol,
+        get_main_window=lambda: None,
+        show_status_message=lambda *_a: None,
+    )
+    assert plugin._optimize_current(ctx) is True

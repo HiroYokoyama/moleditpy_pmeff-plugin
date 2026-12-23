@@ -349,6 +349,10 @@ _OCTAHEDRAL_METALS = (
     frozenset(range(21, 31)) | frozenset(range(39, 49)) | frozenset(range(57, 81))
 )
 
+# Two-coordinate metals of these elements (Au(I), Ag(I), Cu(I), Hg(II), ...) are
+# linear. The lanthanides are left out: their dihalides are bent.
+_LINEAR_METALS = _OCTAHEDRAL_METALS - frozenset(range(58, 72))
+
 # Per-atom coordination-geometry overrides.
 #
 # By default PMEFF picks each center's ideal bond angles from its hybridization
@@ -429,18 +433,21 @@ def _normalize_geometry(name: object) -> Optional[str]:
     return key if key in _VALID_GEOMETRIES else None
 
 
-def _main_group_geometry(
+def _automatic_geometry(
     atomic_numbers: Sequence[int],
     center: int,
     hybridization: Optional[str],
     neighbors: Sequence[set],
 ) -> Optional[str]:
-    """Return the VSEPR geometry of a hypervalent main-group center, or None.
+    """Return the geometry of a two-coordinate metal or hypervalent center, or None.
 
     None keeps the ordinary angle rules. This includes centers whose ligands
     are bonded to each other (clusters, side-on pi ligands).
     """
     nbrs = neighbors[center]
+    if len(nbrs) == 2 and atomic_numbers[center] in _LINEAR_METALS:
+        # A side-on ligand or a small ring through the metal cannot be linear.
+        return None if _in_small_ring(neighbors, center, *nbrs) else "linear"
     if any(atomic_numbers[a] not in _NONMETAL_LIGANDS for a in nbrs) or any(
         neighbors[a] & nbrs for a in nbrs
     ):
@@ -944,6 +951,9 @@ class Topology:
     # H-bond triplets: (donor, H, acceptor, eps, r₀). Built when use_hbond=True
     # and coords are available. Empty list = H-bond term inactive.
     hbond_triplets: List[Tuple] = field(default_factory=list)
+    # (donor, H) pairs of the molecule, kept so :func:`refresh_hbond_triplets`
+    # can find the acceptors again for new coordinates.
+    hbond_donors: List[Tuple[int, int]] = field(default_factory=list)
     # Dispersion pairs: (i, j, c₆, r₀⁶). Rebuilt alongside the Verlet LJ
     # list (same pair set, different coefficients). Empty = inactive.
     disp_pairs: List[Tuple] = field(default_factory=list)
@@ -1221,6 +1231,27 @@ def refresh_vdw_pairs(topo: Topology, coords: np.ndarray) -> None:
     topo._compiled_cache = None  # pylint: disable=protected-access
 
 
+def refresh_hbond_triplets(topo: Topology, coords: np.ndarray) -> None:
+    """Find the hydrogen-bond contacts of *topo* again for the current *coords*.
+
+    Contacts that form during a relaxation would otherwise get no term, and a
+    second optimization would move the structure again.
+    """
+    if not topo.hbond_donors or topo.excluded_pairs is None:
+        return
+    coords = np.asarray(coords, dtype=float)
+    acceptors = [i for i, z in enumerate(topo.atomic_numbers) if z in _HBOND_ACCEPTORS]
+    topo.hbond_triplets = [
+        (donor, h, a, _HBOND_EPS, _HBOND_R0_A)
+        for donor, h in topo.hbond_donors
+        for a in acceptors
+        if a != donor
+        and (min(h, a), max(h, a)) not in topo.excluded_pairs
+        and float(np.linalg.norm(coords[h] - coords[a])) <= _HBOND_CUTOFF_A
+    ]
+    topo._compiled_cache = None  # pylint: disable=protected-access
+
+
 def refresh_qeq_charges(topo: Topology, coords: np.ndarray) -> None:
     """Re-solve the QEq charges for *coords* and rebuild the Coulomb pairs.
 
@@ -1375,7 +1406,7 @@ def build_topology(
         override = _geom_ovr.get(j)
         hypervalent = False
         if override is None:
-            override = _main_group_geometry(atomic_numbers, j, hyb(j), neighbors)
+            override = _automatic_geometry(atomic_numbers, j, hyb(j), neighbors)
             hypervalent = override is not None
         # A fixed-angle override forces one ideal L-M-L angle on every pair.
         fixed_target: Optional[float] = None
@@ -1596,20 +1627,9 @@ def build_topology(
                 for _d in sorted(neighbors[_h])
                 if atomic_numbers[_d] in _HBOND_DONORS
             ]
-            if not _donors:
-                continue
-            _donor = _donors[0]  # H has at most one donor in a valid molecule
-            for _a in range(n):
-                if atomic_numbers[_a] not in _HBOND_ACCEPTORS:
-                    continue
-                if _a == _donor or _a == _h:
-                    continue
-                if (min(_h, _a), max(_h, _a)) in excluded:
-                    continue
-                if float(np.linalg.norm(_coords[_h] - _coords[_a])) <= _HBOND_CUTOFF_A:
-                    topo.hbond_triplets.append(
-                        (_donor, _h, _a, _HBOND_EPS, _HBOND_R0_A)
-                    )
+            if _donors:  # H has at most one donor in a valid molecule
+                topo.hbond_donors.append((_donors[0], _h))
+        refresh_hbond_triplets(topo, _coords)
 
     # Dispersion correction pairs: same pair set as the LJ Verlet list, with
     # BJ-damped C₆ coefficients computed from the LJ parameters. Rebuilt on
@@ -2112,8 +2132,8 @@ def _max_force(grad: np.ndarray) -> float:
 class _RefreshTracker:
     """Rebuilds geometry-dependent pair data when atoms drift past skin/2.
 
-    Covers both the Verlet LJ list (cutoff topologies) and the QEq charges
-    (dynamic-charge topologies). Calling the tracker with the current
+    Covers the Verlet LJ list (cutoff topologies), the QEq charges
+    (dynamic-charge topologies) and the hydrogen-bond contacts. Calling the tracker with the current
     coordinates returns True when the pair data was rebuilt — i.e. the
     energy surface changed and any cached curvature information is stale.
     """
@@ -2121,7 +2141,9 @@ class _RefreshTracker:
     def __init__(self, topo: Topology, x: np.ndarray):
         self._topo = topo
         active = topo.excluded_pairs is not None and (
-            topo.vdw_cutoff is not None or topo.qeq_total_charge is not None
+            topo.vdw_cutoff is not None
+            or topo.qeq_total_charge is not None
+            or bool(topo.hbond_donors)
         )
         self._x_ref = x.copy() if (active and len(x)) else None
 
@@ -2133,6 +2155,7 @@ class _RefreshTracker:
             return False
         refresh_vdw_pairs(self._topo, x)
         refresh_qeq_charges(self._topo, x)
+        refresh_hbond_triplets(self._topo, x)
         self._x_ref = x.copy()
         return True
 
@@ -2402,12 +2425,14 @@ def optimize(
         )
         steps += used
 
-    # A skin-based QEq refresh can leave stale charges at apparent convergence.
+    # The skin-based refresh can leave stale charges or hydrogen-bond contacts
+    # at apparent convergence.
     # Re-solve at the actual final geometry and polish with the remaining budget
     # until the reported residual agrees with a fresh single-point evaluation.
-    while topo.qeq_total_charge is not None:
+    while topo.qeq_total_charge is not None or topo.hbond_donors:
         control.check()
         refresh_qeq_charges(topo, x)
+        refresh_hbond_triplets(topo, x)
         energy, grad = energy_and_gradient(x, topo)
         control.offset = 0
         control.report(steps, energy, grad, "Charge refresh")

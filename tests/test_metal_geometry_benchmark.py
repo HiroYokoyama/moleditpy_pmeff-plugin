@@ -36,8 +36,10 @@ from collections import Counter
 
 import numpy as np
 import pytest
+from rdkit import Chem
+from rdkit.Chem import AllChem, rdMolTransforms
 
-from pmeff_plugin.forcefield import build_topology, optimize
+from pmeff_plugin.forcefield import build_topology, optimize, optimize_rdkit_mol
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +93,7 @@ def _octahedral():
 # C(n, 2) angles per n-coordinate center.
 # ---------------------------------------------------------------------------
 CASES = [
-    # [Ag(NH3)2]+  — linear d10, Ag-N ~2.1 A. CN2 default is already 180.
+    # [Ag(NH3)2]+  — linear d10, Ag-N ~2.1 A (also linear without the override).
     ("[Ag(NH3)2]+ linear", 47, 7, _linear, 2.1, "linear", False, {180: 1}),
     # [CoCl4]2-  — tetrahedral, Co-Cl ~2.25 A (Co not in the d8 set → override).
     (
@@ -273,3 +275,34 @@ def test_metal_bonds_stay_physical(case):
     assert all(math.isfinite(r) and r > 0.5 for r in lengths), f"{label}: {lengths}"
     # Symmetry-equivalent M-L bonds should agree closely (no one ligand ejected).
     assert max(lengths) - min(lengths) < 0.15, f"{label}: uneven M-L {lengths}"
+
+
+@pytest.mark.parametrize("electronic_effects", [True, False])
+@pytest.mark.parametrize(
+    "smiles",
+    ["CP(C)(C)->[Au]Cl", "[NH3]->[Ag+]<-[NH3]", "Cl[Cu-]Cl", "N#C[Au-]C#N", "C[Hg]C"],
+)
+def test_two_coordinate_metal_becomes_linear(smiles, electronic_effects):
+    """RDKit labels them SP3D2 or not at all, and embeds them bent."""
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    assert AllChem.EmbedMolecule(mol, randomSeed=7) == 0
+    metal = next(a for a in mol.GetAtoms() if a.GetAtomicNum() > 20)
+    a, b = (n.GetIdx() for n in metal.GetNeighbors())
+    ok, result = optimize_rdkit_mol(
+        mol, max_iter=2000, electronic_effects=electronic_effects, use_morse=True
+    )
+    assert ok and result.converged
+    angle = rdMolTransforms.GetAngleDeg(mol.GetConformer(), a, metal.GetIdx(), b)
+    assert angle > 178.0
+
+
+def test_two_coordinate_center_that_cannot_be_linear_keeps_its_target():
+    def targets(metal, bonds, n):
+        topo = build_topology([metal] + [6] * n, bonds, coords=np.eye(n + 1, 3) * 2.0)
+        return [round(math.degrees(t)) for a, j, b, t in topo.angles if j == 0]
+
+    # Side-on alkene, and a five-membered ring through the metal.
+    assert targets(78, [(0, 1), (0, 2), (1, 2)], 2) != [180]
+    assert targets(78, [(0, 1), (0, 2), (1, 3), (3, 4), (4, 2)], 4) == [109]
+    # Lanthanide dihalides are bent.
+    assert targets(70, [(0, 1), (0, 2)], 2) == [109]
