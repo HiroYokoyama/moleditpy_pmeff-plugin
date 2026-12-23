@@ -377,6 +377,34 @@ _GEOMETRY_CIS_TRANS: Dict[str, int] = {
 # angle builder). Kept separate because it needs three distinct target angles.
 _GEOMETRY_TBP = "trigonal_bipyramidal"
 _TBP_EQ_ANGLE = math.radians(120.0)  # equatorial-equatorial target
+
+# Hypervalent main-group centers (SF6, PF5, I3-, XeF4, ...) get one of the
+# geometries above without an override. One 90 degree target for every ligand
+# pair is wrong for them: the trans pairs sit at 180, so the true VSEPR shape
+# would not be a minimum. p block from period 3 on; period 2 cannot expand its
+# octet (a 6-coordinate boron or carbon is a cage atom).
+_HYPERVALENT_CENTERS = (
+    frozenset(range(13, 19))
+    | frozenset(range(31, 37))
+    | frozenset(range(49, 55))
+    | frozenset(range(81, 87))
+)
+# Mg and Ca are not hypervalent, but octahedral when 6-coordinate.
+_OCTAHEDRAL_MAIN_GROUP = _HYPERVALENT_CENTERS | {12, 20}
+# The rule needs nonmetal ligands: a halide or sulfide that bridges metals has
+# the same hybridization label, but its angles are near 90.
+_NONMETAL_LIGANDS = frozenset({1, 6, 7, 8, 9, 15, 16, 17, 34, 35, 53})
+# (hybridization label, coordination number) -> geometry. The label counts bonds
+# plus lone pairs (SP3D 5, SP3D2 6). The see-saw (SF4) and the T shape (ClF3)
+# are a trigonal bipyramid with lone pairs on equatorial sites.
+_HYPERVALENT_GEOMETRY: Dict[Tuple[str, int], str] = {
+    ("SP3D", 2): "linear",
+    ("SP3D", 3): _GEOMETRY_TBP,
+    ("SP3D", 4): _GEOMETRY_TBP,
+    ("SP3D", 5): _GEOMETRY_TBP,
+    ("SP3D2", 4): "square_planar",
+    ("SP3D2", 5): "square_pyramidal",
+}
 _VALID_GEOMETRIES: frozenset = (
     frozenset(_GEOMETRY_FIXED_ANGLE_DEG)
     | frozenset(_GEOMETRY_CIS_TRANS)
@@ -396,8 +424,36 @@ def _normalize_geometry(name: object) -> Optional[str]:
     return key if key in _VALID_GEOMETRIES else None
 
 
+def _main_group_geometry(
+    atomic_numbers: Sequence[int],
+    center: int,
+    hybridization: Optional[str],
+    neighbors: Sequence[set],
+) -> Optional[str]:
+    """Return the VSEPR geometry of a hypervalent main-group center, or None.
+
+    None keeps the ordinary angle rules. This includes centers whose ligands
+    are bonded to each other (clusters, side-on pi ligands).
+    """
+    nbrs = neighbors[center]
+    if any(atomic_numbers[a] not in _NONMETAL_LIGANDS for a in nbrs) or any(
+        neighbors[a] & nbrs for a in nbrs
+    ):
+        return None
+    if len(nbrs) == 6 and atomic_numbers[center] in _OCTAHEDRAL_MAIN_GROUP:
+        return "octahedral"
+    if atomic_numbers[center] not in _HYPERVALENT_CENTERS:
+        return None
+    return _HYPERVALENT_GEOMETRY.get(((hybridization or "").upper(), len(nbrs)))
+
+
 def _greedy_trans_pairs(
-    nbrs: Sequence[int], coords: np.ndarray, center: int, n_trans: int
+    nbrs: Sequence[int],
+    coords: np.ndarray,
+    center: int,
+    n_trans: int,
+    prefer: frozenset = frozenset(),
+    skip: frozenset = frozenset(),
 ) -> Optional[frozenset]:
     """Pick *n_trans* mutually-exclusive ligand pairs with the widest L-M-L angles.
 
@@ -406,11 +462,14 @@ def _greedy_trans_pairs(
     axial) assignment emerges from the starting geometry rather than a symmetric
     sentinel that would stall the optimizer. Returns the selected pairs as a
     frozenset of ``(a, b)`` tuples (each ordered as it appears in *nbrs*), or
-    None if fewer than *n_trans* disjoint pairs exist.
+    None if fewer than *n_trans* disjoint pairs exist. Pairs with more ligands
+    in *prefer* rank before wider ones; pairs in *skip* are never selected.
     """
-    ranked: List[Tuple[float, int, int]] = []
+    ranked: List[Tuple[int, float, int, int]] = []
     for ai, la in enumerate(nbrs):
         for lb in nbrs[ai + 1 :]:
+            if (la, lb) in skip:
+                continue
             r1 = coords[la] - coords[center]
             r2 = coords[lb] - coords[center]
             n1 = float(np.linalg.norm(r1))
@@ -419,17 +478,72 @@ def _greedy_trans_pairs(
                 ct = float(np.clip(np.dot(r1, r2) / (n1 * n2), -1.0, 1.0))
             else:
                 ct = 0.0
-            ranked.append((math.acos(ct), la, lb))
+            rank = (la in prefer) + (lb in prefer)
+            ranked.append((rank, math.acos(ct), la, lb))
     ranked.sort(reverse=True)
     selected: List[Tuple[int, int]] = []
     used: set = set()
-    for _, la, lb in ranked:
+    for _, _, la, lb in ranked:
         if la not in used and lb not in used:
             selected.append((la, lb))
             used.update((la, lb))
             if len(selected) == n_trans:
                 break
     return frozenset(selected) if len(selected) == n_trans else None
+
+
+def _in_small_ring(neighbors: Sequence[set], center: int, a: int, b: int) -> bool:
+    """True when ligands *a* and *b* share a ring of up to 7 atoms with *center*.
+
+    Such a chelate cannot span two trans sites.
+    """
+    seen = {center, a}
+    shell = {a}
+    for _ in range(5):
+        shell = {k for i in shell for k in neighbors[i]} - seen
+        if b in shell:
+            return True
+        seen |= shell
+    return False
+
+
+def _hypervalent_trans_pairs(
+    nbrs: Sequence[int],
+    coords: np.ndarray,
+    center: int,
+    n_trans: int,
+    prefer: frozenset,
+    neighbors: Sequence[set],
+) -> Optional[frozenset]:
+    """Pick the trans pairs of a hypervalent main-group center.
+
+    A starting geometry that already shows them is kept. A rough one (RDKit
+    embeds PhICl2 nearly tetrahedral) says nothing about them, so the ligands
+    in *prefer* go trans to each other, as VSEPR and experiment have it.
+    """
+    widest = _greedy_trans_pairs(nbrs, coords, center, n_trans)
+    if widest is None:
+        return None
+
+    def angle(a: int, b: int) -> float:
+        rij, rkj = coords[a] - coords[center], coords[b] - coords[center]
+        norm = max(float(np.linalg.norm(rij) * np.linalg.norm(rkj)), 1e-9)
+        return math.degrees(math.acos(max(-1.0, min(1.0, float(rij @ rkj) / norm))))
+
+    trans = {a for pair in widest for a in pair}
+    if all(angle(a, b) >= 160.0 for a, b in widest) and all(
+        65.0 <= angle(a, b) <= 115.0 for a in trans for b in nbrs if b not in trans
+    ):
+        return widest
+    chelates = frozenset(
+        (a, b)
+        for i, a in enumerate(nbrs)
+        for b in nbrs[i + 1 :]
+        if _in_small_ring(neighbors, center, a, b)
+    )
+    return (
+        _greedy_trans_pairs(nbrs, coords, center, n_trans, prefer, chelates) or widest
+    )
 
 
 # Morse bond potential: V = D(1 − e^{−α(r−r₀)})²
@@ -1219,6 +1333,10 @@ def build_topology(
         if len(nbrs) < 2:
             continue
         override = _geom_ovr.get(j)
+        hypervalent = False
+        if override is None:
+            override = _main_group_geometry(atomic_numbers, j, hyb(j), neighbors)
+            hypervalent = override is not None
         # A fixed-angle override forces one ideal L-M-L angle on every pair.
         fixed_target: Optional[float] = None
         if override is not None and override in _GEOMETRY_FIXED_ANGLE_DEG:
@@ -1249,15 +1367,30 @@ def build_topology(
         n_trans = _GEOMETRY_CIS_TRANS.get(override or "", 0) or (
             2 if is_sq_planar else (3 if is_octahedral else 0)
         )
+        if override == _GEOMETRY_TBP:
+            n_trans = 1  # the axial pair
         _trans_pairs: Optional[frozenset] = None
-        if is_special_metal and _coords is not None and n_trans > 0:
-            _trans_pairs = _greedy_trans_pairs(nbrs, _coords, j, n_trans)
+        if _coords is not None and n_trans > 0:
+            # Six ligands: which ones are trans is the user's choice of isomer.
+            if hypervalent and len(nbrs) < 6:
+                # Carbon, hydrogen and doubly bonded ligands take the other sites.
+                hetero = frozenset(
+                    a
+                    for a in nbrs
+                    if atomic_numbers[a] not in (1, 6)
+                    and order_by_pair[(min(a, j), max(a, j))] <= 1.0
+                )
+                _trans_pairs = _hypervalent_trans_pairs(
+                    nbrs, _coords, j, n_trans, hetero, neighbors
+                )
+            else:
+                _trans_pairs = _greedy_trans_pairs(nbrs, _coords, j, n_trans)
         # Trigonal bipyramidal: pick the single axial (widest-angle) pair from
         # the starting geometry; axial-axial → 180°, axial-equatorial → 90°,
         # equatorial-equatorial → 120°.
         tbp_targets: Optional[Dict[Tuple[int, int], float]] = None
         if override == _GEOMETRY_TBP and _coords is not None:
-            axial = _greedy_trans_pairs(nbrs, _coords, j, 1)
+            axial = _trans_pairs
             if axial is not None:
                 ax_atoms: set = set()
                 for _pa, _pb in axial:
