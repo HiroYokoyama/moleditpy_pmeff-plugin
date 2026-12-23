@@ -50,7 +50,8 @@ Derived per-atom quantities:
   (n−1) shell screens 0.85, deeper shells screen 1.00.
 - **Electronegativity** — Allred–Rochow,
   `χ_Pauling = 0.359 · Z_eff / r² + 0.744`, converted to an energy scale by
-  ×2.27 eV per Pauling unit (`electronegativity`).
+  ×2.27 eV per Pauling unit (`electronegativity`). Hydrogen uses the published
+  value of 2.20; the formula gives 4.25 with its 0.32 Å radius.
 - **Hardness** — the self-Coulomb of a sphere of the covalent radius, scaled
   by `_QEQ_HARDNESS_SCALE = 2.0`: `η_i = 2.0 · 14.4 / (2 r_i)` eV
   (`hardness`). The scale damps QEq's over-polarization — bare
@@ -93,7 +94,7 @@ Allred–Rochow electronegativity difference Δχ:
 Δr = min(0.157 · (Δχ − 2.0)²,  0.20)   for Δχ > 2.0,  else 0
 ```
 
-Quadratic-above-threshold so it is negligible for the mildly polar organic
+Bonds to hydrogen are not shortened. Quadratic-above-threshold so it is negligible for the mildly polar organic
 bonds the plain radii already handle (C–O/C–N/C–H/O–H all move < 0.001 Å) and
 only bites for genuinely polar bonds; capped at 0.20 Å so even very ionic
 pairs contract by a bounded amount rather than collapsing (Na–F → 1.99 Å, gas

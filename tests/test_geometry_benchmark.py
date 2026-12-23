@@ -126,6 +126,13 @@ def test_angle_accuracy(name, smiles, ijk, ref):
     )
 
 
+def test_formamide_hydrogens_on_nitrogen_are_positive():
+    mol, coords, _res = _optimized_positions("NC=O")
+    symbols = [atom.GetAtomicNum() for atom in mol.GetAtoms()]
+    charges = ff.qeq_charges(symbols, coords)
+    assert charges[0] < 0.0 < min(charges[3], charges[4])
+
+
 @pytest.mark.parametrize(
     "smiles", [c[1] for c in _BOND_CASES], ids=[c[0] for c in _BOND_CASES]
 )

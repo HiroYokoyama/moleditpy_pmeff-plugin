@@ -1,3 +1,3 @@
 """Version of the pmeff distribution (kept in sync with the plugin)."""
 
-__version__ = "2.0.3"
+__version__ = "2.1.0"
