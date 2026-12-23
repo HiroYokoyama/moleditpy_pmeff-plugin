@@ -294,6 +294,10 @@ class QWidget(_QObjectBase):
 
     def show(self):
         self._shown = True
+        self.showEvent(types.SimpleNamespace())
+
+    def showEvent(self, event):  # default no-op, subclasses override
+        pass
 
     def raise_(self):
         pass

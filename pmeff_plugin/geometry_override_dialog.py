@@ -114,6 +114,7 @@ def open_override_window(
     overrides: Optional[Dict[int, str]] = None,
     on_apply: Optional[Callable[[Dict[int, str]], None]] = None,
     on_apply_and_optimize: Optional[Callable[[Dict[int, str]], None]] = None,
+    get_overrides: Optional[Callable[[], Dict[int, str]]] = None,
 ) -> Optional[object]:
     """Open (or re-show) the modeless geometry-override window.
 
@@ -129,7 +130,9 @@ def open_override_window(
     get_window = getattr(context, "get_window", None)
     win = get_window("pmeff_geometry_override") if callable(get_window) else None
     if win is None:
-        win = _OverrideWindow(context, overrides or {}, on_apply, on_apply_and_optimize)
+        win = _OverrideWindow(
+            context, overrides or {}, on_apply, on_apply_and_optimize, get_overrides
+        )
         register = getattr(context, "register_window", None)
         if callable(register):
             register("pmeff_geometry_override", win)
@@ -202,12 +205,20 @@ if _HAVE_QT:
 
         _COL_ID, _COL_ELEM, _COL_NBR, _COL_GEOM = range(4)
 
-        def __init__(self, context, overrides, on_apply, on_apply_and_optimize=None):
+        def __init__(
+            self,
+            context,
+            overrides,
+            on_apply,
+            on_apply_and_optimize=None,
+            get_overrides=None,
+        ):
             super().__init__(parent=_main_window(context))
             self.setWindowFlags(Qt.WindowType.Window)
             self.context = context
             self._on_apply = on_apply
             self._on_apply_and_optimize = on_apply_and_optimize
+            self._get_overrides = get_overrides
             # Working copy: atom_index -> canonical geometry key.
             self._overrides: Dict[int, str] = dict(overrides or {})
             # The applied (committed) overrides — the state pending edits revert
@@ -217,13 +228,13 @@ if _HAVE_QT:
             self._dirty: set = set()
             self._row_atom: List[int] = []
             self._click_filter = None
-            self._last_natoms = None
+            self._last_atoms = None
             self.setWindowTitle("PMEFF — Metal Geometry Override")
             self.resize(560, 480)
             self._init_ui()
             self.load_atoms()
             self._enable_plotter_picking()
-            # Reload when the molecule is swapped or atoms added/removed.
+            # Reload when the molecule is swapped or its atoms or bonds change.
             self._timer = QTimer(self)
             self._timer.timeout.connect(self._maybe_reload)
             self._timer.start(600)
@@ -299,14 +310,30 @@ if _HAVE_QT:
                 self.context, "current_mol", None
             )
 
+        @staticmethod
+        def _atom_marks(mol):
+            """Return what identifies the atoms of *mol*, to notice an edit."""
+            if mol is None:
+                return None
+            return [
+                (
+                    atom.GetIntProp("_original_atom_id")
+                    if atom.HasProp("_original_atom_id")
+                    else None,
+                    atom.GetAtomicNum(),
+                    atom.GetDegree(),
+                )
+                for atom in mol.GetAtoms()
+            ]
+
         def load_atoms(self):
             """(Re)populate the table from the current molecule."""
             mol = self._mol()
             self.table.blockSignals(True)
             self.table.setRowCount(0)
             self._row_atom = []
+            self._last_atoms = self._atom_marks(mol)
             if mol is not None:
-                self._last_natoms = mol.GetNumAtoms()
                 metals_only = self.metals_only.isChecked()
                 for atom in mol.GetAtoms():
                     z = atom.GetAtomicNum()
@@ -414,12 +441,16 @@ if _HAVE_QT:
 
         def _maybe_reload(self):
             mol = self._mol()
-            n = mol.GetNumAtoms() if mol is not None else None
-            if n != self._last_natoms:
+            if self._atom_marks(mol) != self._last_atoms:
+                # The rows are atom indices, which an edit shifts.
+                if callable(self._get_overrides):
+                    self.set_overrides(self._get_overrides())
                 self.load_atoms()
 
         # -- 3D interaction ---------------------------------------------
         def _enable_plotter_picking(self):
+            if self._click_filter is not None:
+                return
             try:
                 plotter = getattr(self.context, "plotter", None)
                 interactor = getattr(plotter, "interactor", None) if plotter else None
@@ -535,6 +566,11 @@ if _HAVE_QT:
                 except (AttributeError, RuntimeError, TypeError):
                     pass
             plotter.render()
+
+        def showEvent(self, event):  # noqa: N802 (Qt override)
+            """Enable picking again after the window was closed."""
+            self._enable_plotter_picking()
+            super().showEvent(event)
 
         def closeEvent(self, event):  # noqa: N802 (Qt override)
             # Closing does NOT save: unsaved (blue) changes are discarded. Only

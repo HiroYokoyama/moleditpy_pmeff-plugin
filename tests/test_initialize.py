@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from unittest.mock import MagicMock
 
@@ -308,3 +309,110 @@ def test_analysis_optimize_without_molecule():
     msg = ctx.show_status_message.call_args[0][0]
     assert "no molecule" in msg.lower()
     ctx.push_undo_checkpoint.assert_not_called()
+
+
+def _complex(symbols, ids):
+    """Atom 0 of *symbols* in the middle of the others, with host atom ids."""
+    rw = Chem.RWMol()
+    for symbol in symbols:
+        rw.AddAtom(Chem.Atom(symbol))
+    center = symbols.index("Pt")
+    for i in range(len(symbols)):
+        if i != center:
+            rw.AddBond(center, i, Chem.BondType.SINGLE)
+    mol = rw.GetMol()
+    for atom, atom_id in zip(mol.GetAtoms(), ids):
+        if atom_id is not None:
+            atom.SetIntProp("_original_atom_id", atom_id)
+    return mol
+
+
+@pytest.fixture()
+def clean_state():
+    plugin._reset_project_state()
+    yield
+    plugin._reset_project_state()
+
+
+def test_override_follows_its_atom_after_an_edit(clean_state):
+    ctx = make_context()
+    ctx.current_molecule = _complex(["C", "Pt", "Cl", "Cl", "Cl"], [0, 1, 2, 3, 4])
+    plugin._apply_geometry_overrides(ctx, {1: "square_planar"})
+    # Converted again after redrawing: the metal is now atom 0.
+    ctx.current_molecule = _complex(["Pt", "C", "Cl", "Cl", "Cl"], [1, 5, 2, 3, 4])
+    assert plugin._current_overrides(ctx) == {0: "square_planar"}
+    assert plugin._save_project_state(ctx)["geometry_overrides"] == {
+        "0": "square_planar"
+    }
+
+
+@pytest.mark.parametrize(
+    "symbols, ids",
+    [
+        (["C", "Cl", "Pt", "Cl", "Cl"], [0, 2, 7, 3, 4]),  # the metal was replaced
+        (["C", "Pt", "Cl", "Cl"], [0, 1, 2, 3]),  # one ligand fewer
+        (["C", "Cl", "Pt", "Cl", "Cl"], [None] * 5),  # no ids, another element
+    ],
+)
+def test_override_is_dropped_with_a_message(clean_state, symbols, ids):
+    ctx = make_context()
+    ctx.current_molecule = _complex(["C", "Pt", "Cl", "Cl", "Cl"], [0, 1, 2, 3, 4])
+    plugin._apply_geometry_overrides(ctx, {1: "square_planar"})
+    ctx.current_molecule = _complex(symbols, ids)
+    assert plugin._current_overrides(ctx) == {}
+    message = ctx.show_status_message.call_args[0][0]
+    assert "override removed for Pt 1" in message
+
+
+def test_optimization_uses_the_moved_override(clean_state, monkeypatch):
+    ctx = make_context()
+    ctx.current_molecule = _complex(["C", "Pt", "Cl", "Cl", "Cl"], [0, 1, 2, 3, 4])
+    plugin._apply_geometry_overrides(ctx, {1: "tetrahedral"})
+    seen = []
+
+    def engine(_mol, geometry_overrides=None, **_kwargs):
+        seen.append(geometry_overrides)
+        return True, None
+
+    monkeypatch.setattr("pmeff_plugin.forcefield.optimize_rdkit_mol", engine)
+    mol = _complex(["Pt", "C", "Cl", "Cl", "Cl"], [1, 0, 2, 3, 4])
+    ctx.current_molecule = mol
+    assert plugin._optimize(mol, ctx) is True
+    assert seen == [{0: "tetrahedral"}]
+
+
+def test_override_atoms_round_trip_through_project(clean_state):
+    ctx = make_context()
+    ctx.current_molecule = _complex(["C", "Pt", "Cl", "Cl", "Cl"], [0, 1, 2, 3, 4])
+    plugin._apply_geometry_overrides(ctx, {1: "square_planar"})
+    saved = json.loads(json.dumps(plugin._save_project_state(ctx)))
+    plugin._reset_project_state()
+    plugin._load_project_state(saved)
+    ctx.current_molecule = _complex(["Pt", "C", "Cl", "Cl", "Cl"], [1, 0, 2, 3, 4])
+    assert plugin._current_overrides(ctx) == {0: "square_planar"}
+
+
+def test_project_without_atom_records_keeps_its_overrides(clean_state):
+    """Projects of 2.0.2 and earlier hold atom indices only."""
+    ctx = make_context()
+    plugin._load_project_state({"geometry_overrides": {"1": "square_planar"}})
+    ctx.current_molecule = _complex(["C", "Pt", "Cl", "Cl", "Cl"], [0, 1, 2, 3, 4])
+    assert plugin._current_overrides(ctx) == {1: "square_planar"}
+
+
+def test_load_and_reset_update_the_open_override_window(clean_state):
+    ctx = make_context()
+    plugin.initialize(ctx)
+    window = ctx.get_window.return_value
+    ctx.register_load_handler.call_args[0][0]({"geometry_overrides": {"2": "linear"}})
+    window.set_overrides.assert_called_with({2: "linear"})
+    ctx.register_document_reset_handler.call_args[0][0]()
+    window.set_overrides.assert_called_with({})
+    assert window.load_atoms.call_count == 2
+
+
+def test_last_optimization_settings_are_read_back(clean_state):
+    plugin._load_project_state({"last_opt_settings": {"use_hbond": False}})
+    assert plugin._save_project_state()["last_opt_settings"] == {"use_hbond": False}
+    plugin._load_project_state({})
+    assert plugin._save_project_state()["last_opt_settings"] is None
