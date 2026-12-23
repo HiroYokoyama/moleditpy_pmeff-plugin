@@ -157,7 +157,9 @@ Five special cases:
   Mg and Ca). The geometry follows from the RDKit label and the coordination
   number. Trans pairs come from the starting geometry when it already shows the
   shape; otherwise single-bonded heteroatoms go trans to each other, and carbon,
-  hydrogen and doubly bonded ligands take the other sites. Not applied when a
+  hydrogen and doubly bonded ligands take the other sites. With six ligands the
+  three pairs closest to 180° together are used. The two ends of a small chelate
+  ring are never made trans while another choice exists. Not applied when a
   ligand is a metal (bridging halides and sulfides) or when ligands are bonded
   to each other (clusters, side-on π ligands).
 

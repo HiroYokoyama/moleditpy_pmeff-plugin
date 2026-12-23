@@ -507,6 +507,41 @@ def _in_small_ring(neighbors: Sequence[set], center: int, a: int, b: int) -> boo
     return False
 
 
+def _octahedral_trans_pairs(
+    nbrs: Sequence[int],
+    coords: np.ndarray,
+    center: int,
+    neighbors: Sequence[set],
+) -> frozenset:
+    """Split the six ligands of a main-group center into three trans pairs.
+
+    Of the 15 ways to pair them, take the one closest to 180 degrees that puts
+    no chelate on trans sites. Picking the widest pair first can leave the two
+    ends of a chelate for the last pair in a rough starting structure.
+    """
+
+    def cost(a: int, b: int) -> float:
+        rij, rkj = coords[a] - coords[center], coords[b] - coords[center]
+        norm = max(float(np.linalg.norm(rij) * np.linalg.norm(rkj)), 1e-9)
+        bend = math.pi - math.acos(max(-1.0, min(1.0, float(rij @ rkj) / norm)))
+        chelate = _in_small_ring(neighbors, center, a, b)
+        return bend * bend + (1000.0 if chelate else 0.0)
+
+    def split(rest: Sequence[int]) -> Tuple[float, Tuple[Tuple[int, int], ...]]:
+        if not rest:
+            return 0.0, ()
+        first, best = rest[0], (math.inf, ())
+        for k in range(1, len(rest)):
+            total, pairs = split([*rest[1:k], *rest[k + 1 :]])
+            total += costs[first, rest[k]]
+            if total < best[0]:
+                best = (total, ((first, rest[k]), *pairs))
+        return best
+
+    costs = {(a, b): cost(a, b) for i, a in enumerate(nbrs) for b in nbrs[i + 1 :]}
+    return frozenset(split(nbrs)[1])
+
+
 def _hypervalent_trans_pairs(
     nbrs: Sequence[int],
     coords: np.ndarray,
@@ -1371,8 +1406,10 @@ def build_topology(
             n_trans = 1  # the axial pair
         _trans_pairs: Optional[frozenset] = None
         if _coords is not None and n_trans > 0:
-            # Six ligands: which ones are trans is the user's choice of isomer.
-            if hypervalent and len(nbrs) < 6:
+            if hypervalent and len(nbrs) == 6:
+                # Which ligands are trans is the user's choice of isomer.
+                _trans_pairs = _octahedral_trans_pairs(nbrs, _coords, j, neighbors)
+            elif hypervalent:
                 # Carbon, hydrogen and doubly bonded ligands take the other sites.
                 hetero = frozenset(
                     a

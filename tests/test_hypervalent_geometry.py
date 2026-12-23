@@ -148,6 +148,44 @@ def test_rough_start_gets_the_right_ligands_trans(smiles, vectors, trans):
         assert wide == [trans]
 
 
+@pytest.mark.parametrize("seed", [1, 7, 8])
+def test_tris_chelate_becomes_octahedral(seed):
+    """The two ends of one chelate never take trans sites.
+
+    From seeds 7 and 8 RDKit embeds the tris(catecholato)phosphate so rough that
+    picking the widest pair first leaves a chelate, or the wrong ligands, last.
+    """
+    mol = Chem.AddHs(
+        Chem.MolFromSmiles("c1ccc2c(c1)O[P-]13(O2)(Oc2ccccc2O1)Oc1ccccc1O3")
+    )
+    assert AllChem.EmbedMolecule(mol, randomSeed=seed) == 0
+    p = next(a.GetIdx() for a in mol.GetAtoms() if a.GetSymbol() == "P")
+    ligands = [a.GetIdx() for a in mol.GetAtomWithIdx(p).GetNeighbors()]
+    coords = _optimize(mol)
+    assert _angles(coords, p, ligands) == pytest.approx([90] * 12 + [180] * 3, abs=5)
+
+
+def test_trans_pairs_of_a_distorted_chelate_start():
+    """Widest-first would leave the chelate 1-2 (75 degrees apart) as last pair."""
+    half = math.radians(37.5)
+    vectors = [
+        [math.cos(half), math.sin(half), 0],
+        [math.cos(half), -math.sin(half), 0],
+        [-0.3, 0.95, 0.1],
+        [-0.3, -0.95, -0.1],
+        Z,
+        -Z,
+    ]
+    topo = build_topology(
+        [12, 8, 8, 8, 8, 8, 8, 6],
+        [(0, k) for k in range(1, 7)] + [(1, 7), (2, 7)],
+        hybridizations=["SP3D2"] + ["SP3"] * 7,
+        coords=np.vstack([np.zeros(3), 2.0 * np.array(vectors), [3.2, 0, 0]]),
+    )
+    trans = {(a, b) for a, j, b, t in topo.angles if j == 0 and t > 3.0}
+    assert trans == {(1, 4), (2, 3), (5, 6)}
+
+
 def test_clear_starting_isomer_is_kept():
     """A drawn T shape with a carbon on the axis is not rearranged."""
     mol = _molecule("[I](Cl)(C)Cl", T_SHAPE, 0.02)
