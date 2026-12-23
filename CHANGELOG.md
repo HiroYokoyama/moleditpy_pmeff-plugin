@@ -6,6 +6,10 @@ are those of the GitHub releases.
 Bugs that produced wrong results without a visible error are marked
 **Wrong results**, with the versions affected and what to redo.
 
+## 2.0.2 — 2026-12-23
+
+- **Wrong results**, hypervalent and linear main-group centers were driven away from their real shape because every ligand pair got a 90° target, and the run still reported "converged". I₃⁻, XeF₂ and ICl₂⁻ were bent from 180° to 90°, SF₄ and XeF₄ went towards a tetrahedron and ClF₃ towards a pyramid, and PF₆⁻, SF₆, PF₅ and IF₅ were not kept in their shape. The same applied to aryl-λ³- and λ⁵-iodanes, R₃SbX₂, R₂SeX₂ and similar compounds, and to six-coordinate Al, Ga, In, Sn, Mg and Ca. These centers now get their VSEPR geometry. Affected versions: 2.0.1 and earlier. Re-optimize affected structures, including salts with PF₆⁻ or SbF₆⁻, before using them as DFT input.
+
 ## 2.0.1 — 2026-12-04
 
 - A new Analysis > Optimize with PMEFF entry runs a PMEFF optimization on the loaded 3D structure. It works when the host's Optimize 3D button is disabled, such as for a structure that failed RDKit sanitization; the result is redrawn and can be undone.

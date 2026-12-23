@@ -111,10 +111,10 @@ E = ½ k (θ − θ₀)²
 ```
 
 θ₀ comes from the central atom's hybridization (sp 180°, sp² 120°, sp³
-109.47°, sp³d/sp³d² 90°), falling back to the coordination number for metals
+109.47°, sp³d/sp³d² 90° where the hypervalent rule below does not apply), falling back to the coordination number for metals
 and unknown cases (`_ideal_angle_deg`, `_ANGLE_BY_COORDINATION`).
 
-Four special cases:
+Five special cases:
 
 - **Lone-pair compression (sp³ pnictogens/chalcogens).** A bare 109.47° is
   wrong for the commonest heteroatoms, whose lone pairs squeeze the inter-bond
@@ -148,6 +148,20 @@ Four special cases:
   octahedral targets (3 trans pairs at 180°, the rest cis at 90°), with the
   trans pairs chosen greedily from the largest L–M–L angles in the starting
   geometry.
+
+- **Hypervalent main-group centers** (always on). A single 90° target for every
+  ligand pair would push trans ligands off 180°, so p-block centers from period
+  3 on get their VSEPR geometry (`_main_group_geometry`): linear (I₃⁻, XeF₂),
+  T-shaped (ClF₃), see-saw (SF₄), square planar (XeF₄), trigonal bipyramidal
+  (PF₅), square pyramidal (IF₅) and octahedral (SF₆, PF₆⁻; also six-coordinate
+  Mg and Ca). The geometry follows from the RDKit label and the coordination
+  number. Trans pairs come from the starting geometry when it already shows the
+  shape; otherwise single-bonded heteroatoms go trans to each other, and carbon,
+  hydrogen and doubly bonded ligands take the other sites. With six ligands the
+  three pairs closest to 180° together are used. The two ends of a small chelate
+  ring are never made trans while another choice exists. Not applied when a
+  ligand is a metal (bridging halides and sulfides) or when ligands are bonded
+  to each other (clusters, side-on π ligands).
 
 #### Per-atom geometry overrides
 
