@@ -149,9 +149,13 @@ Five special cases:
   trans pairs chosen greedily from the largest L–M–L angles in the starting
   geometry.
 
+- **Two-coordinate d-block metals** (always on) are linear, as Au(I), Ag(I),
+  Cu(I) and Hg(II) are. RDKit labels many of them SP3D2 or not at all, which
+  would give 90° or 109.47°. Not applied to the lanthanides, or when the two
+  ligands are bonded to each other or share a small ring with the metal.
 - **Hypervalent main-group centers** (always on). A single 90° target for every
   ligand pair would push trans ligands off 180°, so p-block centers from period
-  3 on get their VSEPR geometry (`_main_group_geometry`): linear (I₃⁻, XeF₂),
+  3 on get their VSEPR geometry (`_automatic_geometry`): linear (I₃⁻, XeF₂),
   T-shaped (ClF₃), see-saw (SF₄), square planar (XeF₄), trigonal bipyramidal
   (PF₅), square pyramidal (IF₅) and octahedral (SF₆, PF₆⁻; also six-coordinate
   Mg and Ca). The geometry follows from the RDKit label and the coordination
@@ -350,10 +354,13 @@ favored 0 degrees, producing a spurious reverse-facing attraction. This
 directional correction follows the preference for nearly linear hydrogen
 bonds in the [IUPAC definition](https://publications.iupac.org/pac/pdf/2011/pdf/8308x1637.pdf);
 the 90-degree cutoff is this model's smooth taper, not an IUPAC parameter fit.
+The contacts (H···A up to 4.5 Å) are found again on every drift refresh and at
+the final geometry, so a hydrogen bond that forms during the run is included.
 
 `optimize(coords, topo, max_iter, f_tol, max_step)` runs two phases sharing
 one iteration budget and one refresh tracker (`_RefreshTracker`, which
-rebuilds the Verlet list and dynamic QEq charges on drift):
+rebuilds the Verlet list, dynamic QEq charges and hydrogen-bond contacts on
+drift):
 
 **Phase 1 — FIRE 2.0** (Bitzek et al. 2006; Guénolé et al. 2020), with unit
 masses, until the largest per-atom force drops below the crossover
@@ -372,7 +379,7 @@ masses, until the largest per-atom force drops below the crossover
    `max_step = 0.20 Å`, the whole step is rescaled so the largest per-atom
    displacement equals `max_step`. This makes stability independent of the
    absolute force-constant scale.
-5. Drift check (Verlet list + QEq charges), then re-evaluate energy/forces.
+5. Drift check (Verlet list, QEq charges, hydrogen bonds), then re-evaluate energy/forces.
 
 **Phase 2 — L-BFGS** in the near-quadratic basin, until `f_tol`
 (default 10⁻³) or the budget runs out: two-loop recursion over the last 10

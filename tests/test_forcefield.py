@@ -1212,3 +1212,26 @@ def test_octahedral_angle_targets_assigned_from_coordinates():
     targets = [t for _, _, _, t in topo.angles]
     assert targets.count(math.pi) == 3
     assert targets.count(math.pi / 2) == 12
+
+
+def test_hbond_formed_during_the_run_is_part_of_the_result():
+    """A contact outside the cutoff at the start used to get no term."""
+    nums = [8, 1, 1, 8, 1, 1]
+    bonds = [(0, 1), (0, 2), (3, 4), (3, 5)]
+    water = np.array([[0, 0, 0], [0.96, 0, 0], [-0.24, 0.93, 0]])
+    coords = np.vstack([water, water + [5.6, 0.3, 0.2]])
+
+    def build(xyz):
+        return ff.build_topology(
+            nums, bonds, ["SP3", None, None] * 2, coords=xyz, vdw_cutoff=10.0,
+            use_hbond=True,
+        )
+
+    topo = build(coords)
+    assert not topo.hbond_triplets and len(topo.hbond_donors) == 4
+    x, first = ff.optimize(coords, topo, max_iter=5000)
+    assert first.converged and topo.hbond_triplets
+    # A second run starts from the same surface, so it stays there.
+    again, second = ff.optimize(x, build(x), max_iter=5000)
+    assert second.energy == pytest.approx(first.energy, abs=1e-6)
+    assert np.allclose(again, x, atol=1e-3)
