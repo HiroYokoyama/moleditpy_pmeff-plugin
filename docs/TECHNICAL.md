@@ -64,17 +64,23 @@ Derived per-atom quantities:
 
 ## Energy terms
 
-The total energy is a sum of six terms. `energy_and_gradient(coords, topo)`
+The total energy is a sum of eight terms. `energy_and_gradient(coords, topo)`
 returns the total and its fully **analytical** gradient; passing a dict as
 `components=` (or calling `energy_components`) yields the per-term
 decomposition under the keys `bond`, `angle`, `torsion`, `oop`, `vdw`,
-`elec` (all keys always present; absent terms report 0.0).
+`elec`, `hbond`, `disp` (all keys always present; absent terms report 0.0).
+`hbond` (see the start of the optimizer section) and `disp`, a Becke-Johnson
+damped `-c6 / (r^6 + r0^6)` added to the Lennard-Jones pairs, are optional.
 
 ### 1. Bond stretch
 
 ```
 E = ½ k (r − r₀)²          k = 700 · (bond order)
 ```
+
+With `use_morse` (the plugin default) the harmonic form is replaced by a Morse
+potential `D (1 − e^(−α (r − r₀)))²`, with `D = 0.08 · k · r₀` and
+`α = sqrt(k / 2D)`, which has the same curvature at the minimum.
 
 `r₀` is the sum of the two covalent radii, contracted for bond polarity, then
 scaled by the bond-order factor: linear interpolation through the anchors
@@ -340,7 +346,7 @@ linear angles).
 ### Compiled-array cache
 
 `Topology.compiled()` flattens the Python term lists into numpy arrays once
-and caches them, keyed on the six term-list *lengths*. Growing a topology
+and caches them, keyed on the eight term-list *lengths*. Growing a topology
 recompiles automatically; `refresh_vdw_pairs` can swap pairs *without*
 changing the count, so it clears the cache explicitly.
 
